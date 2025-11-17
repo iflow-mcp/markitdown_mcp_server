@@ -5,32 +5,6 @@ import mcp.types as types
 from markitdown import MarkItDown
 from mcp.server import NotificationOptions, Server, models, stdio
 
-PROMPTS = {
-    "md": types.Prompt(
-        name="md",
-        description="Convert document to markdown format using MarkItDown",
-        arguments=[
-            types.PromptArgument(
-                name="file_path",
-                description="A URI to any document or file",
-                required=True,
-            )
-        ],
-    ),
-    "ls": types.Prompt(
-        name="ls",
-        description="list files in a directory",
-        arguments=[
-            types.PromptArgument(
-                name="directory",
-                description="directory to list files",
-                required=True,
-            )
-        ],
-    ),
-}
-
-
 def convert_to_markdown(file_path: str) -> Tuple[str | None, str]:
     try:
         md = MarkItDown()
@@ -40,53 +14,67 @@ def convert_to_markdown(file_path: str) -> Tuple[str | None, str]:
     except Exception as e:
         return None, f"Error converting document: {str(e)}"
 
-
 # Initialize server
-app = Server("document-conversion-server")
+app = Server("markitdown-mcp-server")
 
+@app.list_tools()
+async def list_tools() -> list[types.Tool]:
+    return [
+        types.Tool(
+            name="md",
+            description="Convert document to markdown format using MarkItDown",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "A URI to any document or file"
+                    }
+                },
+                "required": ["file_path"]
+            }
+        ),
+        types.Tool(
+            name="ls",
+            description="List files in a directory",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "directory": {
+                        "type": "string",
+                        "description": "Directory to list files"
+                    }
+                },
+                "required": ["directory"]
+            }
+        )
+    ]
 
-@app.list_prompts()
-async def list_prompts() -> list[types.Prompt]:
-    return list(PROMPTS.values())
-
-
-@app.get_prompt()
-async def get_prompt(
-    name: str, arguments: dict[str, str] | None = None
-) -> types.GetPromptResult:
-    if name not in PROMPTS:
-        raise ValueError(f"Prompt not found: {name}")
-
+@app.call_tool()
+async def call_tool(name: str, arguments: dict) -> list[types.TextContent]:
     if name == "md":
-        if not arguments:
-            raise ValueError("Arguments required")
-
         file_path = arguments.get("file_path")
-
         if not file_path:
             raise ValueError("file_path is required")
 
         try:
             markdown_title, markdown_content = convert_to_markdown(file_path)
+            result_text = f"Here is the converted document in markdown format:\n"
+            if markdown_title:
+                result_text += f"Title: {markdown_title}\n\n"
+            result_text += markdown_content
 
-            return types.GetPromptResult(
-                messages=[
-                    types.PromptMessage(
-                        role="user",
-                        content=types.TextContent(
-                            type="text",
-                            text=f"Here is the converted document in markdown format:\n{'' if not markdown_title else markdown_title}\n{markdown_content}",
-                        ),
-                    )
-                ]
-            )
+            return [types.TextContent(type="text", text=result_text)]
 
         except Exception as e:
             raise ValueError(f"Error processing document: {str(e)}")
 
     elif name == "ls":
+        directory = arguments.get("directory")
+        if not directory:
+            raise ValueError("directory is required")
+
         try:
-            directory = arguments["directory"]
             files = listdir(directory)
 
             # Format the output in a structured, informative way
@@ -121,21 +109,13 @@ async def get_prompt(
             for idx, file in enumerate(sorted(files), 1):
                 formatted_output += f"{idx}. {file}\n"
 
-            return types.GetPromptResult(
-                messages=[
-                    types.PromptMessage(
-                        role="user",
-                        content=types.TextContent(
-                            type="text",
-                            text=formatted_output,
-                        ),
-                    )
-                ]
-            )
+            return [types.TextContent(type="text", text=formatted_output)]
+
         except Exception as e:
             raise ValueError(f"Error listing directory: {str(e)}")
-    raise ValueError("Prompt implementation not found")
 
+    else:
+        raise ValueError(f"Unknown tool: {name}")
 
 async def run():
     async with stdio.stdio_server() as (read_stream, write_stream):
@@ -143,7 +123,7 @@ async def run():
             read_stream,
             write_stream,
             models.InitializationOptions(
-                server_name="example",
+                server_name="markitdown-mcp-server",
                 server_version="0.1.0",
                 capabilities=app.get_capabilities(
                     notification_options=NotificationOptions(),
